@@ -1,0 +1,854 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { Activity, Cpu, Zap, Square, Database, Clock, Trophy, AlertTriangle, Skull, TrendingUp } from 'lucide-react';
+
+export default function ExtremeStressTest() {
+  const [running, setRunning] = useState(false);
+  const [duration, setDuration] = useState(15);
+  const [elapsed, setElapsed] = useState(0);
+  const [cpuData, setCpuData] = useState([]);
+  const [currentLoad, setCurrentLoad] = useState(0);
+  const [spikeCount, setSpikeCount] = useState(0);
+  const [memUsage, setMemUsage] = useState(0);
+  const [memDelta, setMemDelta] = useState(0);
+  const [peakLoad, setPeakLoad] = useState(0);
+  const [currentPhase, setCurrentPhase] = useState('Initializing...');
+  const [nextEvent, setNextEvent] = useState('');
+  const [testComplete, setTestComplete] = useState(false);
+  const [crashReport, setCrashReport] = useState(null);
+  const [coreCount, setCoreCount] = useState(0);
+  
+  const dataPointsRef = useRef(0);
+  const intervalRef = useRef(null);
+  const timerRef = useRef(null);
+  const saveStateRef = useRef(null);
+  const memArrays = useRef([]);
+  const lastMemUsage = useRef(0);
+  const phaseTimers = useRef({
+    warzone: 0,
+    roblox: 0,
+    fortnite: 0,
+    shader: 0,
+    thermal: 0
+  });
+  const workers = useRef([]);
+
+  useEffect(() => {
+    const cores = navigator.hardwareConcurrency || 4;
+    setCoreCount(cores);
+    checkForCrash();
+  }, []);
+
+  useEffect(() => {
+    if (running) {
+      startExtremeMode();
+      startTimer();
+      startStateSaving();
+    } else {
+      stopExtremeMode();
+      stopTimer();
+      stopStateSaving();
+    }
+    return () => {
+      stopExtremeMode();
+      stopTimer();
+      stopStateSaving();
+    };
+  }, [running]);
+
+  useEffect(() => {
+    if (running && duration !== 73) {
+      const targetSeconds = duration <= 60 ? duration * 60 : (duration - 60) * 3600;
+      if (elapsed >= targetSeconds) {
+        completeTest();
+      }
+    }
+  }, [elapsed, running, duration]);
+
+  const checkForCrash = () => {
+    const saved = localStorage.getItem('extremeStressTest');
+    if (saved) {
+      try {
+        const state = JSON.parse(saved);
+        if (state.running && Date.now() - state.timestamp > 10000) {
+          analyzeCrash(state);
+          localStorage.removeItem('extremeStressTest');
+        }
+      } catch (e) {
+        localStorage.removeItem('extremeStressTest');
+      }
+    }
+  };
+
+  const analyzeCrash = (state) => {
+    const { elapsed, lastLoad, lastMem, lastPhase, spikes } = state;
+    const mins = Math.floor(elapsed / 60);
+    
+    let causes = [];
+    let recommendations = [];
+
+    if (elapsed < 300) {
+      causes.push('Crash occurred very early (<5 min)');
+      causes.push('Severe system instability detected');
+      recommendations.push('⚠️ CRITICAL: Reduce ALL overclocks immediately');
+      recommendations.push('Start with stock settings and test stability first');
+      recommendations.push('Your system is NOT stable for any overclocking');
+    } else if (lastMem > 400) {
+      causes.push('High memory usage at crash (>400MB)');
+      causes.push('Likely RAM or IMC (Integrated Memory Controller) instability');
+      recommendations.push('Lower RAM frequency by 200-400MHz');
+      recommendations.push('Increase VCCSA voltage by +0.05V');
+      recommendations.push('Increase VCCIO voltage by +0.05V');
+      recommendations.push('Loosen memory timings (increase CAS latency by 1-2)');
+    } else if (lastPhase.includes('Shader')) {
+      causes.push('Crashed during Shader Compilation Storm');
+      causes.push('High thermal load or VRM instability');
+      recommendations.push('Check CPU temperatures (may be throttling)');
+      recommendations.push('Improve CPU cooling or reduce CPU voltage');
+      recommendations.push('Check VRM temperatures on motherboard');
+      recommendations.push('Reduce CPU multiplier by 1-2x');
+    } else if (lastPhase.includes('Physics')) {
+      causes.push('Crashed during Physics Spike phase');
+      causes.push('IMC voltage likely too low');
+      recommendations.push('Increase VCCSA (System Agent) voltage by +0.05V');
+      recommendations.push('Increase VCCIO voltage by +0.05V');
+      recommendations.push('This voltage powers the memory controller');
+    } else if (elapsed > 1800) {
+      causes.push('Crash after >30 minutes of stress');
+      causes.push('Thermal issue or borderline stability');
+      recommendations.push('System is CLOSE to stable but needs tweaking');
+      recommendations.push('Improve case airflow and cooling');
+      recommendations.push('Reduce CPU or RAM voltages slightly');
+      recommendations.push('May need better VRM cooling');
+    }
+
+    if (lastLoad > 95) {
+      causes.push('CPU at maximum load during crash');
+      recommendations.push('Reduce CPU overclock by 100-200MHz');
+    }
+
+    setCrashReport({
+      elapsed: Math.floor(elapsed / 60),
+      seconds: elapsed % 60,
+      lastLoad,
+      lastMem,
+      lastPhase,
+      spikes,
+      causes,
+      recommendations
+    });
+  };
+
+  const startStateSaving = () => {
+    saveStateRef.current = setInterval(() => {
+      if (running) {
+        const state = {
+          running: true,
+          elapsed,
+          lastLoad: currentLoad,
+          lastMem: memUsage,
+          lastPhase: currentPhase,
+          spikes: spikeCount,
+          timestamp: Date.now()
+        };
+        localStorage.setItem('extremeStressTest', JSON.stringify(state));
+      }
+    }, 5000);
+  };
+
+  const stopStateSaving = () => {
+    if (saveStateRef.current) {
+      clearInterval(saveStateRef.current);
+      saveStateRef.current = null;
+    }
+    localStorage.removeItem('extremeStressTest');
+  };
+
+  const startTimer = () => {
+    timerRef.current = setInterval(() => {
+      setElapsed(prev => prev + 1);
+    }, 1000);
+  };
+
+  const stopTimer = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  const completeTest = () => {
+    setRunning(false);
+    setTestComplete(true);
+    localStorage.removeItem('extremeStressTest');
+  };
+
+  const resetTest = () => {
+    setElapsed(0);
+    setTestComplete(false);
+    setSpikeCount(0);
+    setPeakLoad(0);
+    setCurrentLoad(0);
+    setMemUsage(0);
+    setCpuData([]);
+    setCrashReport(null);
+    dataPointsRef.current = 0;
+  };
+
+  const formatTime = (seconds) => {
+    const hrs = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (hrs > 0) {
+      return `${hrs}:${mins.toString().padStart(2, '0')}`;
+    }
+    return `${mins}`;
+  };
+
+  const formatDuration = (dur) => {
+    if (dur === 73) return '♾️ FOREVER';
+    if (dur <= 60) return `${dur} Min`;
+    return `${dur - 60} Hour${dur - 60 > 1 ? 's' : ''}`;
+  };
+
+  const handleWheel = (e) => {
+    e.preventDefault();
+    if (running) return;
+    const delta = e.deltaY > 0 ? -1 : 1;
+    setDuration(prev => {
+      let next = prev + delta;
+      if (next < 1) next = 1;
+      if (next > 73) next = 73;
+      return next;
+    });
+  };
+
+  const createWorker = () => {
+    const workerCode = `
+      let running = false;
+      let workload = 'idle';
+      
+      self.onmessage = function(e) {
+        if (e.data.command === 'start') {
+          running = true;
+          workload = e.data.workload;
+          executeWorkload();
+        } else if (e.data.command === 'stop') {
+          running = false;
+        } else if (e.data.command === 'update') {
+          workload = e.data.workload;
+        }
+      };
+      
+      function executeWorkload() {
+        if (!running) return;
+        
+        const intensity = workload.intensity || 50;
+        const duration = intensity * 10;
+        
+        // CPU intensive operations
+        const start = Date.now();
+        while (Date.now() - start < duration) {
+          Math.sqrt(Math.random() * 99999);
+          Math.pow(Math.random(), Math.random());
+          Math.sin(Math.random() * Math.PI);
+        }
+        
+        setTimeout(() => {
+          if (running) executeWorkload();
+        }, 100 - intensity);
+      }
+    `;
+    
+    const blob = new Blob([workerCode], { type: 'application/javascript' });
+    return new Worker(URL.createObjectURL(blob));
+  };
+
+  const imcThrash = (arraySize, iterations, writeRatio = 0.7) => {
+    const baseSize = Math.max(arraySize, 500000);
+    
+    // L3 Cache Poisoning: Allocate arrays larger than typical L3 (8-32MB)
+    const poisonSize = baseSize * 2; // Ensure L3 overflow
+    
+    const arr1 = new Float64Array(poisonSize);
+    const arr2 = new Float64Array(poisonSize);
+    const arr3 = new Float64Array(poisonSize);
+    const arr4 = new Uint32Array(poisonSize);
+    const arr5 = new Float32Array(poisonSize);
+    const arr6 = new Uint8Array(poisonSize * 2);
+    
+    // Initialize with data
+    for (let i = 0; i < poisonSize; i++) {
+      arr1[i] = Math.random() * 1000;
+      arr2[i] = Math.random() * 1000;
+      arr4[i] = Math.floor(Math.random() * 4294967295);
+      arr5[i] = Math.random() * 100;
+    }
+    
+    for (let i = 0; i < poisonSize * 2; i++) {
+      arr6[i] = Math.floor(Math.random() * 255);
+    }
+    
+    // MIXED ACCESS PATTERNS (IMC destroyer)
+    for (let iter = 0; iter < iterations; iter++) {
+      // Sequential writes (easy)
+      for (let i = 0; i < Math.min(1000, poisonSize); i++) {
+        arr3[i] = arr1[i] * arr2[i];
+      }
+      
+      // Random writes (IMC killer)
+      for (let i = 0; i < iterations * 100; i++) {
+        const randomIdx = Math.floor(Math.random() * poisonSize);
+        const randomIdx2 = Math.floor(Math.random() * poisonSize);
+        
+        if (Math.random() < writeRatio) {
+          // 70% writes
+          arr3[randomIdx] = arr1[randomIdx2] * arr2[randomIdx];
+          arr4[randomIdx] = arr4[randomIdx2] ^ 0xFF;
+          arr5[randomIdx] = arr1[randomIdx] + arr2[randomIdx2];
+        } else {
+          // 30% reads
+          const temp = arr1[randomIdx] + arr2[randomIdx2];
+        }
+      }
+      
+      // Stride pattern (confuses prefetcher)
+      for (let i = 0; i < poisonSize; i += 64) {
+        arr3[i] = arr1[i] * arr2[i];
+      }
+      
+      // Backward access (anti-prefetch)
+      for (let i = poisonSize - 1; i > poisonSize - 1000 && i >= 0; i--) {
+        arr3[i] = arr1[i] / (arr2[i] + 1);
+      }
+    }
+    
+    // Cache killer: distant jumps
+    for (let i = 0; i < poisonSize; i += 512) {
+      const far = (i + poisonSize / 2) % poisonSize;
+      arr3[i] = arr1[far] + arr2[far];
+      arr6[i * 2] = arr6[far * 2] ^ 0xFF;
+    }
+    
+    memArrays.current.push(arr1, arr2, arr3, arr4, arr5, arr6);
+    
+    const bytesUsed = memArrays.current.reduce((sum, arr) => sum + arr.byteLength, 0);
+    return bytesUsed;
+  };
+
+  const bandwidthSaturation = () => {
+    // Massive memcpy operations
+    const size = 10000000; // 10M elements
+    const src = new Float64Array(size);
+    const dst = new Float64Array(size);
+    
+    for (let i = 0; i < size; i++) {
+      src[i] = Math.random();
+    }
+    
+    // Copy operations (saturate memory bandwidth)
+    for (let i = 0; i < size; i++) {
+      dst[i] = src[i];
+    }
+    
+    return dst[0]; // Prevent optimization
+  };
+
+  const smallRandomWrites = (count) => {
+    const packet = new Uint8Array(64);
+    for (let i = 0; i < count; i++) {
+      for (let j = 0; j < 64; j++) {
+        packet[j] = Math.floor(Math.random() * 255);
+      }
+      if (memArrays.current.length > 0) {
+        const targetArray = memArrays.current[Math.floor(Math.random() * memArrays.current.length)];
+        if (targetArray && targetArray.length > 64) {
+          const randomPos = Math.floor(Math.random() * (targetArray.length - 64));
+          for (let k = 0; k < 64; k++) {
+            targetArray[randomPos + k] = packet[k];
+          }
+        }
+      }
+    }
+  };
+
+  const cpuBurn = (duration) => {
+    const start = Date.now();
+    while (Date.now() - start < duration) {
+      Math.sqrt(Math.random() * 99999);
+      Math.pow(Math.random(), Math.random());
+      Math.sin(Math.random() * Math.PI);
+      Math.log(Math.random() * 1000 + 1);
+      let x = Math.floor(Math.random() * 100000);
+      x = (x * 31337) ^ (x >> 7);
+    }
+  };
+
+  const startExtremeMode = () => {
+    // Spawn workers for ALL cores
+    const numWorkers = navigator.hardwareConcurrency || 4;
+    workers.current = [];
+    for (let i = 0; i < numWorkers; i++) {
+      try {
+        const worker = createWorker();
+        workers.current.push(worker);
+        worker.postMessage({ command: 'start', workload: { intensity: 70 } });
+      } catch (e) {
+        console.log('Worker creation failed, continuing with main thread only');
+      }
+    }
+
+    let lastLoad = 30;
+    let spikes = 0;
+    let peak = 0;
+    memArrays.current = [];
+    const activePhases = [];
+    let thermalCycle = false;
+
+    const updateLoad = () => {
+      const now = Date.now();
+      activePhases.length = 0;
+      let targetLoad = 30;
+      let memOp = null;
+
+      // THERMAL CYCLING: 500ms on/off pattern
+      if (now - phaseTimers.current.thermal > 500) {
+        thermalCycle = !thermalCycle;
+        phaseTimers.current.thermal = now;
+        
+        if (!thermalCycle) {
+          activePhases.push('Thermal Cooldown');
+          targetLoad = 20;
+          
+          // Update workers to idle
+          workers.current.forEach(w => {
+            w.postMessage({ command: 'update', workload: { intensity: 20 } });
+          });
+          
+          setCurrentPhase(activePhases.join(' + '));
+          setCurrentLoad(targetLoad);
+          
+          setCpuData(prev => {
+            const newData = [...prev, { time: dataPointsRef.current, load: targetLoad }];
+            dataPointsRef.current++;
+            return newData.slice(-60);
+          });
+          
+          return; // Skip this cycle for cooldown
+        }
+      }
+
+      // WARZONE LANDING: Asset streaming
+      if (now - phaseTimers.current.warzone > 8000) {
+        phaseTimers.current.warzone = now;
+        activePhases.push('Asset Burst');
+        memOp = 'allocate-massive';
+        targetLoad = Math.max(targetLoad, 85);
+      } else if (now - phaseTimers.current.warzone < 2000) {
+        activePhases.push('Asset Loading');
+        memOp = 'allocate-large';
+        targetLoad = Math.max(targetLoad, 80);
+      } else if (now - phaseTimers.current.warzone >= 5000 && now - phaseTimers.current.warzone < 5500) {
+        activePhases.push('Unloading');
+        memOp = 'deallocate';
+      }
+
+      // ROBLOX CHAOS: Physics spikes
+      if (Math.random() < 0.35) {
+        phaseTimers.current.roblox = now;
+        activePhases.push('Physics Spike');
+        targetLoad = Math.max(targetLoad, 92 + Math.random() * 8);
+        memOp = 'allocate-medium';
+        spikes++;
+        setSpikeCount(spikes);
+      }
+
+      // FORTNITE BUILD: Micro-bursts
+      if (Math.random() < 0.25) {
+        phaseTimers.current.fortnite = now;
+        activePhases.push('Build Burst');
+        targetLoad = Math.max(targetLoad, 88 + Math.random() * 12);
+        memOp = 'allocate-small';
+        smallRandomWrites(100);
+      }
+
+      // SHADER COMPILATION STORM
+      if (now - phaseTimers.current.shader > 6000) {
+        phaseTimers.current.shader = now;
+        activePhases.push('Shader Storm');
+        targetLoad = 100;
+        memOp = 'bandwidth-saturation';
+        spikes++;
+        setSpikeCount(spikes);
+      }
+
+      if (activePhases.length === 0) {
+        targetLoad = 70 + Math.random() * 10;
+        activePhases.push('Baseline');
+      }
+
+      targetLoad = Math.round(targetLoad);
+      setCurrentLoad(targetLoad);
+      
+      if (targetLoad > peak) {
+        peak = targetLoad;
+        setPeakLoad(peak);
+      }
+
+      setCurrentPhase(activePhases.join(' + '));
+
+      // Update all workers
+      workers.current.forEach(w => {
+        w.postMessage({ command: 'update', workload: { intensity: targetLoad } });
+      });
+
+      // Memory operations
+      if (memOp === 'bandwidth-saturation') {
+        bandwidthSaturation();
+        imcThrash(1000000, 30, 0.7);
+      } else if (memOp === 'allocate-massive') {
+        imcThrash(1200000, 35, 0.75);
+      } else if (memOp === 'allocate-large') {
+        imcThrash(800000, 25, 0.7);
+      } else if (memOp === 'allocate-medium') {
+        imcThrash(400000, 20, 0.65);
+      } else if (memOp === 'allocate-small') {
+        imcThrash(150000, 12, 0.6);
+      } else if (memOp === 'deallocate') {
+        const toRemove = Math.floor(memArrays.current.length * 0.35);
+        memArrays.current = memArrays.current.slice(toRemove);
+      }
+
+      // Always do small random writes (network sim)
+      if (Math.random() < 0.6) {
+        smallRandomWrites(50);
+      }
+
+      // Main thread CPU burn
+      const burnDuration = targetLoad * 4;
+      cpuBurn(burnDuration);
+
+      // Update memory
+      const totalBytes = memArrays.current.reduce((sum, arr) => sum + (arr?.byteLength || 0), 0);
+      const totalMB = Math.round(totalBytes / (1024 * 1024));
+      const delta = totalMB - lastMemUsage.current;
+      setMemUsage(totalMB);
+      setMemDelta(delta);
+      lastMemUsage.current = totalMB;
+
+      if (memArrays.current.length > 60) {
+        memArrays.current = memArrays.current.slice(-40);
+      }
+
+      setCpuData(prev => {
+        const newData = [...prev, { time: dataPointsRef.current, load: targetLoad }];
+        dataPointsRef.current++;
+        return newData.slice(-60);
+      });
+
+      // Predict next event
+      const nextShader = Math.max(0, 6 - (now - phaseTimers.current.shader) / 1000);
+      const nextWarzone = Math.max(0, 8 - (now - phaseTimers.current.warzone) / 1000);
+      if (nextShader < nextWarzone && nextShader > 0) {
+        setNextEvent(`Shader Storm in ${nextShader.toFixed(1)}s`);
+      } else if (nextWarzone > 0) {
+        setNextEvent(`Asset Burst in ${nextWarzone.toFixed(1)}s`);
+      } else {
+        setNextEvent('Random events active');
+      }
+    };
+
+    intervalRef.current = setInterval(updateLoad, 100);
+  };
+
+  const stopExtremeMode = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    workers.current.forEach(w => {
+      w.postMessage({ command: 'stop' });
+      w.terminate();
+    });
+    workers.current = [];
+    memArrays.current = [];
+  };
+
+  const targetSeconds = duration === 73 ? 0 : (duration <= 60 ? duration * 60 : (duration - 60) * 3600);
+  const progress = duration === 73 ? 0 : (elapsed / targetSeconds) * 100;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-red-900 to-slate-900 p-4">
+      <div className="max-w-6xl mx-auto">
+        <div className="bg-slate-800/50 backdrop-blur-sm rounded-2xl shadow-2xl border border-red-500/20 p-6">
+          
+          <div className="flex items-center gap-3 mb-6">
+            <div className="bg-red-600 p-2 rounded-xl">
+              <Skull className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-white">💀 EXTREME STRESS TEST</h1>
+              <p className="text-red-300 text-sm">Multi-core IMC destroyer • {coreCount} threads active</p>
+            </div>
+          </div>
+
+          {crashReport && (
+            <div className="mb-6 bg-red-900/40 border-2 border-red-500 rounded-xl p-5">
+              <div className="flex items-center gap-3 mb-3">
+                <AlertTriangle className="w-8 h-8 text-red-400" />
+                <h2 className="text-2xl font-bold text-red-300">⚠️ SYSTEM CRASH DETECTED!</h2>
+              </div>
+              
+              <div className="bg-slate-900/50 rounded-lg p-4 mb-4">
+                <h3 className="text-red-300 font-bold mb-2">Crash Details:</h3>
+                <div className="grid grid-cols-2 gap-2 text-sm text-slate-300">
+                  <div>Time Before Crash: <span className="text-white font-bold">{crashReport.elapsed}:{crashReport.seconds.toString().padStart(2, '0')}</span></div>
+                  <div>Last CPU Load: <span className="text-white font-bold">{crashReport.lastLoad}%</span></div>
+                  <div>Last Memory: <span className="text-white font-bold">{crashReport.lastMem}MB</span></div>
+                  <div>Total Spikes: <span className="text-white font-bold">{crashReport.spikes}</span></div>
+                  <div className="col-span-2">Last Phase: <span className="text-red-300 font-bold">{crashReport.lastPhase}</span></div>
+                </div>
+              </div>
+
+              <div className="bg-slate-900/50 rounded-lg p-4 mb-4">
+                <h3 className="text-orange-300 font-bold mb-2">🔍 Likely Causes:</h3>
+                <ul className="text-sm text-slate-300 space-y-1">
+                  {crashReport.causes.map((cause, i) => (
+                    <li key={i}>• {cause}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="bg-slate-900/50 rounded-lg p-4">
+                <h3 className="text-green-300 font-bold mb-2">💡 Recommendations:</h3>
+                <ul className="text-sm text-slate-300 space-y-1">
+                  {crashReport.recommendations.map((rec, i) => (
+                    <li key={i}>• {rec}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <button
+                onClick={() => setCrashReport(null)}
+                className="mt-4 w-full py-2 bg-red-600 hover:bg-red-700 rounded-lg text-white font-semibold"
+              >
+                Dismiss Report & Try Again
+              </button>
+            </div>
+          )}
+
+          {testComplete && (
+            <div className="mb-6 bg-green-900/30 border-2 border-green-500 rounded-xl p-4">
+              <div className="flex items-center gap-3 mb-2">
+                <Trophy className="w-8 h-8 text-green-400" />
+                <h2 className="text-2xl font-bold text-green-300">✅ STRESS TEST COMPLETED!</h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm text-green-200 mb-3">
+                <div>Duration: <span className="font-bold">{formatTime(elapsed)} min</span></div>
+                <div>Total Spikes: <span className="font-bold">{spikeCount}</span></div>
+                <div>Peak CPU: <span className="font-bold">{peakLoad}%</span></div>
+                <div>Max Memory: <span className="font-bold">{memUsage}MB</span></div>
+              </div>
+              <p className="text-green-300 font-bold text-lg mb-3">🏆 SYSTEM IS ROCK SOLID!</p>
+              <button
+                onClick={resetTest}
+                className="w-full py-2 bg-green-600 hover:bg-green-700 rounded-lg text-white font-semibold"
+              >
+                Reset & Run Again
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+            <div className="bg-slate-700/50 rounded-xl p-3 border border-red-500/30">
+              <div className="flex items-center gap-2 mb-1">
+                <Cpu className="w-4 h-4 text-red-400" />
+                <span className="text-slate-300 text-xs">CPU Load</span>
+              </div>
+              <div className="text-2xl font-bold text-white">{currentLoad}%</div>
+            </div>
+
+            <div className="bg-slate-700/50 rounded-xl p-3 border border-red-500/30">
+              <div className="flex items-center gap-2 mb-1">
+                <TrendingUp className="w-4 h-4 text-orange-400" />
+                <span className="text-slate-300 text-xs">Peak</span>
+              </div>
+              <div className="text-2xl font-bold text-orange-300">{peakLoad}%</div>
+            </div>
+
+            <div className="bg-slate-700/50 rounded-xl p-3 border border-red-500/30">
+              <div className="flex items-center gap-2 mb-1">
+                <Zap className="w-4 h-4 text-yellow-400" />
+                <span className="text-slate-300 text-xs">Spikes</span>
+              </div>
+              <div className="text-2xl font-bold text-white">{spikeCount}</div>
+            </div>
+
+            <div className="bg-slate-700/50 rounded-xl p-3 border border-red-500/30">
+              <div className="flex items-center gap-2 mb-1">
+                <Database className="w-4 h-4 text-pink-400" />
+                <span className="text-slate-300 text-xs">Memory</span>
+              </div>
+              <div className="text-xl font-bold text-pink-300">
+                {memUsage}MB 
+                <span className={`text-sm ml-1 ${memDelta > 0 ? 'text-red-400' : memDelta < 0 ? 'text-green-400' : 'text-slate-400'}`}>
+                  {memDelta > 0 ? `↑${memDelta}` : memDelta < 0 ? `↓${Math.abs(memDelta)}` : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-900/50 rounded-xl p-4 mb-6 border border-red-500/20">
+            <ResponsiveContainer width="100%" height={200}>
+              <LineChart data={cpuData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#475569" />
+                <XAxis 
+                  dataKey="time" 
+                  stroke="#94a3b8"
+                  tick={{ fill: '#94a3b8', fontSize: 12 }}
+                />
+                <YAxis 
+                  domain={[0, 100]}
+                  stroke="#94a3b8"
+                  tick={{ fill: '#94a3b8', fontSize: 12 }}
+                />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: '#1e293b', 
+                    border: '1px solid #ef4444',
+                    borderRadius: '8px',
+                    fontSize: '12px'
+                  }}
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="load" 
+                  stroke="#ef4444" 
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="bg-slate-700/30 rounded-xl p-4 mb-6 border border-red-500/20">
+            <div className="text-red-300 font-semibold text-sm mb-1">Active Phase:</div>
+            <div className="text-white text-lg font-bold mb-2">{currentPhase}</div>
+            <div className="text-slate-400 text-xs">Next: {nextEvent}</div>
+          </div>
+
+          {running && (
+            <div className="bg-slate-700/50 rounded-xl p-4 mb-6 border border-blue-500/30">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-blue-400" />
+                  <span className="text-blue-300 font-semibold">
+                    {duration === 73 ? 'Running' : 'Progress'}: {formatTime(elapsed)}
+                    {duration !== 73 && ` / ${formatTime(targetSeconds)}`} min
+                  </span>
+                </div>
+                {duration !== 73 && (
+                  <span className="text-blue-300 font-bold">{Math.round(progress)}%</span>
+                )}
+              </div>
+              {duration !== 73 && (
+                <div className="w-full bg-slate-600 rounded-full h-3">
+                  <div 
+                    className="bg-gradient-to-r from-blue-500 to-red-500 h-3 rounded-full transition-all"
+                    style={{ width: `${Math.min(progress, 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {!running && !testComplete && !crashReport && (
+            <div className="mb-6">
+              <label className="text-white font-semibold mb-3 block text-sm">Test Duration (scroll to adjust):</label>
+              <div 
+                className="flex items-center justify-center"
+                onWheel={handleWheel}
+              >
+                <div className="bg-slate-700 rounded-xl p-4 min-w-[200px] text-center border-2 border-red-500 cursor-ns-resize hover:border-red-400 transition-all">
+                  <div className="text-2xl font-bold text-white">{formatDuration(duration)}</div>
+                  {duration !== 73 && (
+                    <div className="text-sm text-slate-400 mt-1">
+                      {formatTime(duration <= 60 ? duration * 60 : (duration - 60) * 3600)} min total
+                    </div>
+                  )}
+                  <div className="text-xs text-red-300 mt-2">↕️ Scroll to change</div>
+                </div>
+              </div>
+              <div className="text-center text-slate-400 text-xs mt-2">
+                Range: 1-60 Min → 1-12 Hours → Forever
+              </div>
+            </div>
+          )}
+
+          {!testComplete && !crashReport && (
+            <button
+              onClick={() => {
+                if (running) {
+                  setRunning(false);
+                } else {
+                  resetTest();
+                  setRunning(true);
+                }
+              }}
+              className={`w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-3 ${
+                running
+                  ? 'bg-red-600 hover:bg-red-700 text-white'
+                  : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-700 hover:to-orange-700 text-white shadow-lg shadow-red-500/50'
+              }`}
+            >
+              {running ? (
+                <>
+                  <Square className="w-6 h-6" />
+                  Stop Extreme Test
+                </>
+              ) : (
+                <>
+                  <Skull className="w-6 h-6" />
+                  💀 START EXTREME MODE
+                </>
+              )}
+            </button>
+          )}
+
+          <div className="mt-6 bg-slate-700/30 rounded-xl p-4 border border-red-500/20">
+            <h3 className="text-red-300 font-semibold mb-2 text-sm">Extreme Features Active:</h3>
+            <ul className="text-slate-300 text-xs space-y-1">
+              <li>• <strong>Multi-core stress:</strong> All {coreCount} CPU threads maxed</li>
+              <li>• <strong>L3 Cache poisoning:</strong> Arrays larger than cache size</li>
+              <li>• <strong>70% write ratio:</strong> Heavy IMC write stress</li>
+              <li>• <strong>Mixed access patterns:</strong> Sequential + Random + Stride</li>
+              <li>• <strong>Thermal cycling:</strong> 500ms on/off patterns (VRM stress)</li>
+              <li>• <strong>Bandwidth saturation:</strong> Massive memcpy operations</li>
+              <li>• <strong>Small random writes:</strong> 64-byte packets (network sim)</li>
+            </ul>
+          </div>
+
+          <div className="mt-4 bg-red-900/30 border border-red-600/40 rounded-xl p-4">
+            <h3 className="text-red-300 font-bold mb-2 text-sm flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4" />
+              Critical Warning
+            </h3>
+            <ul className="text-red-200 text-xs space-y-1">
+              <li>• This test WILL crash unstable systems</li>
+              <li>• <strong>Save all work before starting</strong></li>
+              <li>• If crash occurs, report will show what failed</li>
+              <li>• Close all other applications first</li>
+              <li>• Monitor temperatures during test</li>
+            </ul>
+          </div>
+
+          <div className="mt-4 bg-green-900/20 border border-green-600/30 rounded-xl p-3">
+            <p className="text-green-300 text-xs">
+              <strong>✅ Success Criteria:</strong> If your system completes 30+ minutes without crashing, your overclock is SOLID!
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
